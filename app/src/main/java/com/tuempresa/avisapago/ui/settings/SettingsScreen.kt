@@ -28,13 +28,14 @@ fun SettingsScreen(
     username: String = "cajero_mostrador",
     roleLabel: String = "Cajero",
     subtitle: String = "Mostrador principal",
+    soundEnabled: Boolean = true,
+    onSoundToggle: (Boolean) -> Unit = {},
+    vibrationEnabled: Boolean = true,
+    onVibrationToggle: (Boolean) -> Unit = {},
     onBack: () -> Unit = {},
     onTestSound: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    var soundEnabled by remember { mutableStateOf(true) }
-    var vibrationEnabled by remember { mutableStateOf(true) }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -222,7 +223,7 @@ fun SettingsScreen(
                         }
                         Switch(
                             checked = soundEnabled,
-                            onCheckedChange = { soundEnabled = it }
+                            onCheckedChange = onSoundToggle
                         )
                     }
 
@@ -259,7 +260,7 @@ fun SettingsScreen(
                         }
                         Switch(
                             checked = vibrationEnabled,
-                            onCheckedChange = { vibrationEnabled = it }
+                            onCheckedChange = onVibrationToggle
                         )
                     }
 

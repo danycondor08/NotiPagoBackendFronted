@@ -39,6 +39,8 @@ data class CashierPaymentUi(
 fun CashierLiveScreen(
     modifier: Modifier = Modifier,
     isOwnerOnline: Boolean = true,
+    soundEnabled: Boolean = true,
+    onToggleSound: () -> Unit = {},
     lastSignalText: String = "10:42:18 a. m.",
     totalTodayFormatted: String = "S/ 153.50",
     latestPayment: CashierPaymentUi = CashierPaymentUi(
@@ -57,8 +59,6 @@ fun CashierLiveScreen(
     onTestSound: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
-    var alertsMuted by remember { mutableStateOf(false) }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -93,14 +93,14 @@ fun CashierLiveScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(
-                                onClick = { alertsMuted = !alertsMuted },
+                                onClick = onToggleSound,
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
                                     .background(AvisaPrimaryContainer)
                             ) {
                                 Icon(
-                                    imageVector = if (alertsMuted) Icons.Default.NotificationsOff else Icons.Default.VolumeUp,
+                                    imageVector = if (!soundEnabled) Icons.Default.NotificationsOff else Icons.Default.VolumeUp,
                                     contentDescription = "Sonido",
                                     tint = AvisaOnPrimary,
                                     modifier = Modifier.size(20.dp)
@@ -233,7 +233,7 @@ fun CashierLiveScreen(
                         )
                     }
                     OutlinedButton(
-                        onClick = { alertsMuted = !alertsMuted },
+                        onClick = onToggleSound,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, AvisaOutlineVariant),
                         modifier = Modifier
@@ -241,14 +241,14 @@ fun CashierLiveScreen(
                             .height(44.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.NotificationsOff,
+                            imageVector = if (!soundEnabled) Icons.Default.VolumeUp else Icons.Default.NotificationsOff,
                             contentDescription = null,
                             tint = AvisaOnSurface,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (alertsMuted) "Activar alertas" else "Silenciar alertas",
+                            text = if (!soundEnabled) "Activar alertas" else "Silenciar alertas",
                             color = AvisaOnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
