@@ -2,6 +2,7 @@ package com.tuempresa.avisapago
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,26 @@ class MainActivity : ComponentActivity() {
                 var currentScreen by remember { mutableStateOf(AppScreen.LOGIN) }
                 var previousScreen by remember { mutableStateOf(AppScreen.OWNER_HOME) }
                 var activeRole by remember { mutableStateOf(UserRole.OWNER) }
+
+                // Intercepta el botón y el gesto "Atrás" del sistema
+                // Solo se activa en pantallas secundarias; en LOGIN, OWNER_HOME y CASHIER_LIVE
+                // dejará que Android cierre/minimice la app normalmente.
+                BackHandler(
+                    enabled = currentScreen in listOf(
+                        AppScreen.OWNER_PERMISSIONS,
+                        AppScreen.OWNER_REVIEW,
+                        AppScreen.CASHIER_NEW_PAYMENT,
+                        AppScreen.SETTINGS
+                    )
+                ) {
+                    currentScreen = when (currentScreen) {
+                        AppScreen.OWNER_PERMISSIONS -> AppScreen.LOGIN
+                        AppScreen.OWNER_REVIEW -> AppScreen.OWNER_HOME
+                        AppScreen.CASHIER_NEW_PAYMENT -> AppScreen.CASHIER_LIVE
+                        AppScreen.SETTINGS -> previousScreen
+                        else -> currentScreen
+                    }
+                }
 
                 when (currentScreen) {
                     AppScreen.LOGIN -> LoginScreen(
