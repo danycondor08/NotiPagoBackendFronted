@@ -9,46 +9,105 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tuempresa.avisapago.AvisaPagoApp
+import com.tuempresa.avisapago.data.repository.ApiResult
+import com.tuempresa.avisapago.ui.common.TimeFormatter
 import com.tuempresa.avisapago.ui.theme.*
+import com.tuempresa.avisapago.worker.HeartbeatWorker
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class OwnerPaymentItemUi(
     val id: String,
     val payerName: String,
     val amountFormatted: String,
     val timeText: String,
-    val source: String = "Billetera digital",
+    val source: String = "Yape",
     val isDelivered: Boolean
 )
 
 @Composable
 fun OwnerHomeScreen(
     modifier: Modifier = Modifier,
-    totalTodayFormatted: String = "S/ 486.50",
-    paymentCount: Int = 18,
-    pendingReviewCount: Int = 2,
-    isCashierOnline: Boolean = true,
-    recentPayments: List<OwnerPaymentItemUi> = listOf(
-        OwnerPaymentItemUi("1", "María Elena Quispe", "S/ 48.50", "10:42 a. m.", isDelivered = false),
-        OwnerPaymentItemUi("2", "Carlos Mendoza", "S/ 15.00", "10:35 a. m.", isDelivered = true),
-        OwnerPaymentItemUi("3", "Lucía Paredes", "S/ 32.00", "10:21 a. m.", isDelivered = true),
-        OwnerPaymentItemUi("4", "Jorge Chávez", "S/ 8.50", "10:08 a. m.", isDelivered = true)
-    ),
+    businessName: String = "Mi negocio",
     onOpenSettings: () -> Unit = {},
-    onOpenPendingReview: () -> Unit = {}
+    onOpenPendingReview: () -> Unit = {},
+    onOpenTeamDevices: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = AvisaPagoApp.instance.repository
+
+    val unrecognized by AvisaPagoApp.instance.localStore.unrecognized.collectAsState()
+    val offlineQueueCount by AvisaPagoApp.instance.localStore.pendingCount.collectAsState()
+
+    var totalTodayFormatted by remember { mutableStateOf("S/ 0.00") }
+    var paymentCount by remember { mutableIntStateOf(0) }
+    var pendingDevicesCount by remember { mutableIntStateOf(0) }
+    var approvedCashiersDevices by remember { mutableIntStateOf(0) }
+    var recentPayments by remember { mutableStateOf<List<OwnerPaymentItemUi>>(emptyList()) }
+    var errorBanner by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshDashboard() {
+        // Reintentar cola offline y enviar heartbeat
+        repo.flushPendingPayments()
+        repo.sendHeartbeat(HeartbeatWorker.isNotificationListenerEnabled(context))
+
+        when (val payRes = repo.listTodayPayments(after = 0)) {
+            is ApiResult.Ok -> {
+                errorBanner = null
+                val body = payRes.data
+                totalTodayFormatted = body.summary?.totalText ?: "S/ 0.00"
+                paymentCount = body.summary?.count ?: body.items.size
+                recentPayments = body.items.reversed().map { p ->
+                    OwnerPaymentItemUi(
+                        id = p.id,
+                        payerName = p.payerName,
+                        amountFormatted = p.amountText,
+                        timeText = TimeFormatter.formatIsoTime(p.capturedAt),
+                        source = p.source,
+                        isDelivered = p.deliveredAt != null
+                    )
+                }
+            }
+            is ApiResult.Err -> errorBanner = payRes.message
+        }
+
+        when (val devRes = repo.listDevices()) {
+            is ApiResult.Ok -> {
+                pendingDevicesCount = devRes.data.count { it.status == "PENDING" }
+                approvedCashiersDevices = devRes.data.count {
+                    it.status == "APPROVED" && it.user.role == "CASHIER"
+                }
+            }
+            is ApiResult.Err -> Unit
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        HeartbeatWorker.schedule(context)
+        while (true) {
+            refreshDashboard()
+            delay(8000)
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -64,7 +123,8 @@ fun OwnerHomeScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
@@ -82,10 +142,12 @@ fun OwnerHomeScreen(
                         }
                         Column {
                             Text(
-                                text = "AvisaPago",
+                                text = businessName.ifBlank { "AvisaPago" },
                                 color = AvisaOnPrimary,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Dueño · Panel principal",
@@ -96,18 +158,25 @@ fun OwnerHomeScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(AvisaPrimaryContainer)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Ajustes",
-                            tint = AvisaOnPrimary
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { scope.launch { refreshDashboard() } },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(AvisaPrimaryContainer)
+                        ) {
+                            Icon(Icons.Default.Refresh, "Actualizar", tint = AvisaOnPrimary)
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(AvisaPrimaryContainer)
+                        ) {
+                            Icon(Icons.Default.Settings, "Ajustes", tint = AvisaOnPrimary)
+                        }
                     }
                 }
             }
@@ -118,8 +187,27 @@ fun OwnerHomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (errorBanner != null) {
+                item {
+                    Surface(
+                        color = AvisaErrorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AvisaError.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorBanner.orEmpty(),
+                            color = AvisaError,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             // Hero Card: Activo, capturando pagos
             item {
                 Surface(
@@ -143,12 +231,7 @@ fun OwnerHomeScreen(
                                     .background(AvisaConfirmed),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Wifi,
-                                    contentDescription = null,
-                                    tint = AvisaOnPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                Icon(Icons.Default.Wifi, null, tint = AvisaOnPrimary, modifier = Modifier.size(22.dp))
                             }
                             Column {
                                 Text(
@@ -158,7 +241,11 @@ fun OwnerHomeScreen(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Los avisos de billetera digital se envían al mostrador.",
+                                    text = if (offlineQueueCount > 0) {
+                                        "$offlineQueueCount pago(s) en cola esperando internet"
+                                    } else {
+                                        "Los avisos de Yape se envían al mostrador."
+                                    },
                                     color = AvisaOnConfirmedContainer,
                                     fontSize = 13.sp
                                 )
@@ -173,7 +260,7 @@ fun OwnerHomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Estado del cajero",
+                                text = "Móviles de cajero aprobados",
                                 color = AvisaOnConfirmedContainer,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -183,26 +270,72 @@ fun OwnerHomeScreen(
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, AvisaConfirmed.copy(alpha = 0.35f))
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Wifi,
-                                        contentDescription = null,
-                                        tint = if (isCashierOnline) AvisaConfirmed else AvisaError,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (isCashierOnline) "En línea" else "Sin conexión",
-                                        color = if (isCashierOnline) AvisaConfirmed else AvisaError,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Text(
+                                    text = "$approvedCashiersDevices activos",
+                                    color = AvisaConfirmed,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
                             }
                         }
+                    }
+                }
+            }
+
+            // Acceso a Cajeros y Aprobación de Móviles (destacado si hay móviles pendientes)
+            item {
+                Surface(
+                    onClick = onOpenTeamDevices,
+                    color = if (pendingDevicesCount > 0) AvisaDelayedContainer else AvisaSurfaceLowest,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (pendingDevicesCount > 0) AvisaDelayed else AvisaOutlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.Group,
+                                null,
+                                tint = if (pendingDevicesCount > 0) AvisaDelayed else AvisaPrimary
+                            )
+                            Column {
+                                Text(
+                                    text = if (pendingDevicesCount > 0) {
+                                        "$pendingDevicesCount móvil(es) esperando aprobación"
+                                    } else {
+                                        "Cajeros y Móviles"
+                                    },
+                                    color = if (pendingDevicesCount > 0) AvisaDelayed else AvisaOnSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Crea credenciales de cajero y aprueba o revoca celulares",
+                                    color = AvisaOnSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Gestionar →",
+                            color = if (pendingDevicesCount > 0) AvisaDelayed else AvisaPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -223,18 +356,8 @@ fun OwnerHomeScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Total capturado hoy",
-                                color = AvisaOnSurfaceVariant,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = totalTodayFormatted,
-                                color = AvisaOnSurface,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                            Text("Total capturado hoy", color = AvisaOnSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(totalTodayFormatted, color = AvisaOnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
 
@@ -248,25 +371,14 @@ fun OwnerHomeScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Cantidad de pagos",
-                                color = AvisaOnSurfaceVariant,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "$paymentCount pagos",
-                                color = AvisaOnSurface,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                            Text("Cantidad de pagos", color = AvisaOnSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text("$paymentCount pagos", color = AvisaOnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
             }
 
-            // Acceso rápido a "Por revisar" si hay avisos no reconocidos
-            if (pendingReviewCount > 0) {
+            if (unrecognized.isNotEmpty()) {
                 item {
                     Surface(
                         onClick = onOpenPendingReview,
@@ -284,7 +396,7 @@ fun OwnerHomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "$pendingReviewCount avisos por revisar",
+                                    text = "${unrecognized.size} avisos por revisar",
                                     color = AvisaDelayed,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
@@ -295,106 +407,107 @@ fun OwnerHomeScreen(
                                     fontSize = 12.sp
                                 )
                             }
-                            Text(
-                                text = "Ver →",
-                                color = AvisaDelayed,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("Ver →", color = AvisaDelayed, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // Header Últimos pagos
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Últimos pagos",
-                        color = AvisaOnSurface,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Hoy",
-                        color = AvisaOnSurfaceVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Últimos pagos", color = AvisaOnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Hoy", color = AvisaOnSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
-            // Lista de últimos pagos
-            items(recentPayments, key = { it.id }) { payment ->
-                Surface(
-                    color = AvisaSurfaceLowest,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, AvisaOutlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            if (recentPayments.isEmpty()) {
+                item {
+                    Surface(
+                        color = AvisaSurfaceLowest,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, AvisaOutlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Text(
+                            text = "Todavía no llegan pagos hoy. Cuando recibas un Yape aparecerá aquí al instante.",
+                            color = AvisaOnSurfaceVariant,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(recentPayments, key = { it.id }) { payment ->
+                    Surface(
+                        color = AvisaSurfaceLowest,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, AvisaOutlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = payment.payerName,
-                                color = AvisaOnSurface,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${payment.timeText} · ${payment.source}",
-                                color = AvisaOnSurfaceVariant,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = payment.amountFormatted,
-                                color = AvisaOnSurface,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (payment.isDelivered) AvisaConfirmedContainer
-                                        else AvisaDelayedContainer
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (payment.isDelivered) Icons.Default.CheckCircle else Icons.Default.Schedule,
-                                    contentDescription = null,
-                                    tint = if (payment.isDelivered) AvisaOnConfirmedContainer else AvisaDelayed,
-                                    modifier = Modifier.size(12.dp)
+                                Text(
+                                    text = payment.payerName,
+                                    color = AvisaOnSurface,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (payment.isDelivered) "Entregado al cajero" else "Pendiente",
-                                    color = if (payment.isDelivered) AvisaOnConfirmedContainer else AvisaDelayed,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "${payment.timeText} · ${payment.source}",
+                                    color = AvisaOnSurfaceVariant,
+                                    fontSize = 12.sp
                                 )
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = payment.amountFormatted,
+                                    color = AvisaOnSurface,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (payment.isDelivered) AvisaConfirmedContainer
+                                            else AvisaDelayedContainer
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (payment.isDelivered) Icons.Default.CheckCircle else Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = if (payment.isDelivered) AvisaOnConfirmedContainer else AvisaDelayed,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (payment.isDelivered) "Entregado al cajero" else "Pendiente",
+                                        color = if (payment.isDelivered) AvisaOnConfirmedContainer else AvisaDelayed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

@@ -20,7 +20,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Emulador Android -> localhost de tu PC (en físico puedes cambiarlo en Ajustes)
+            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3000/api/v1/\"")
+        }
         release {
+            buildConfigField("String", "API_BASE_URL", "\"https://api.avisapago.demo/api/v1/\"")
             optimization {
                 enable = false
             }
@@ -32,6 +37,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -20,6 +20,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.tuempresa.avisapago.AvisaPagoApp
+import com.tuempresa.avisapago.BuildConfig
 import com.tuempresa.avisapago.ui.theme.*
 
 @Composable
@@ -34,6 +38,8 @@ fun SettingsScreen(
 ) {
     var soundEnabled by remember { mutableStateOf(true) }
     var vibrationEnabled by remember { mutableStateOf(true) }
+    var serverUrl by remember { mutableStateOf(AvisaPagoApp.instance.sessionStore.getEffectiveBaseUrl()) }
+    var urlSavedMsg by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -115,6 +121,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -284,6 +291,48 @@ fun SettingsScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            }
+
+            if (BuildConfig.DEBUG) {
+                Text(
+                    text = "Servidor local (solo debug)",
+                    color = AvisaOnSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = AvisaSurfaceLowest,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, AvisaOutlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it; urlSavedMsg = null },
+                            label = { Text("API Base URL") },
+                            supportingText = { Text("Emulador: http://10.0.2.2:3000/api/v1/ · Celular físico: http://TU_IP_LAN:3000/api/v1/") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                AvisaPagoApp.instance.repository.updateCustomBaseUrl(serverUrl)
+                                urlSavedMsg = "URL guardada"
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Guardar URL de pruebas", fontWeight = FontWeight.Bold)
+                        }
+                        if (urlSavedMsg != null) {
+                            Text(urlSavedMsg.orEmpty(), color = AvisaConfirmed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

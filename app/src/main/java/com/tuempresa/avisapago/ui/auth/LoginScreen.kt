@@ -27,7 +27,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tuempresa.avisapago.AvisaPagoApp
+import com.tuempresa.avisapago.data.local.StoredSession
+import com.tuempresa.avisapago.data.repository.ApiResult
 import com.tuempresa.avisapago.ui.theme.*
+import kotlinx.coroutines.launch
 
 enum class UserRole {
     CASHIER,
@@ -37,12 +41,15 @@ enum class UserRole {
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
-    onLoginSuccess: (UserRole) -> Unit
+    onLoginSuccess: (StoredSession) -> Unit,
+    onOpenRegisterOwner: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var selectedRole by remember { mutableStateOf(UserRole.OWNER) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -57,7 +64,6 @@ fun LoginScreen(
     ) {
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Logo campana
         Box(
             modifier = Modifier
                 .size(64.dp)
@@ -91,7 +97,6 @@ fun LoginScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        // Tarjeta de inicio de sesión
         Surface(
             color = AvisaSurfaceLowest,
             shape = RoundedCornerShape(20.dp),
@@ -109,7 +114,6 @@ fun LoginScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                // Selector Cajero / Administrador
                 Surface(
                     color = AvisaSurfaceLow,
                     shape = CircleShape,
@@ -145,7 +149,6 @@ fun LoginScreen(
                     }
                 }
 
-                // Banner de error
                 if (errorMessage != null) {
                     Surface(
                         color = AvisaErrorContainer,
@@ -174,7 +177,6 @@ fun LoginScreen(
                     }
                 }
 
-                // Usuario
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Usuario",
@@ -190,7 +192,7 @@ fun LoginScreen(
                         },
                         placeholder = {
                             Text(
-                                text = if (selectedRole == UserRole.CASHIER) "cajero_tienda" else "admin_dueno"
+                                text = if (selectedRole == UserRole.CASHIER) "cajero" else "dueno"
                             )
                         },
                         singleLine = true,
@@ -200,7 +202,6 @@ fun LoginScreen(
                     )
                 }
 
-                // Contraseña
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Contraseña",
@@ -214,7 +215,7 @@ fun LoginScreen(
                             password = it
                             errorMessage = null
                         },
-                        placeholder = { Text("••••••") },
+                        placeholder = { Text("••••••••") },
                         singleLine = true,
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -231,13 +232,34 @@ fun LoginScreen(
                     )
                 }
 
-                // Botón principal
                 Button(
+                    enabled = !loading,
                     onClick = {
                         if (username.isBlank() || password.isBlank()) {
-                            errorMessage = "Usuario o contraseña incorrectos"
-                        } else {
-                            onLoginSuccess(selectedRole)
+                            errorMessage = "Ingresa tu usuario y contraseña"
+                            return@Button
+                        }
+                        scope.launch {
+                            loading = true
+                            errorMessage = null
+                            val repo = AvisaPagoApp.instance.repository
+                            when (val res = repo.login(username, password)) {
+                                is ApiResult.Ok -> {
+                                    val expectedRole = if (selectedRole == UserRole.OWNER) "OWNER" else "CASHIER"
+                                    if (res.data.role != expectedRole) {
+                                        repo.logout()
+                                        errorMessage = if (res.data.role == "OWNER") {
+                                            "Esta cuenta es de Administrador. Cambia a la pestaña Administrador."
+                                        } else {
+                                            "Esta cuenta es de Cajero. Cambia a la pestaña Cajero."
+                                        }
+                                    } else {
+                                        onLoginSuccess(res.data)
+                                    }
+                                }
+                                is ApiResult.Err -> errorMessage = res.message
+                            }
+                            loading = false
                         }
                     },
                     shape = CircleShape,
@@ -249,28 +271,49 @@ fun LoginScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                 ) {
-                    Text(
-                        text = if (selectedRole == UserRole.CASHIER) {
-                            "Ingresar como cajero"
-                        } else {
-                            "Ingresar como administrador"
-                        },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (loading) {
+                        CircularProgressIndicator(
+                            color = AvisaOnPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text(
+                            text = if (selectedRole == UserRole.CASHIER) {
+                                "Ingresar como cajero"
+                            } else {
+                                "Ingresar como administrador"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
-        Text(
-            text = "Solicita tus credenciales de acceso al administrador del negocio.",
-            color = AvisaOnSurfaceVariant,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 24.dp)
-        )
+        // Regla de negocio: SOLO el dueño puede registrar un nuevo negocio
+        if (selectedRole == UserRole.OWNER) {
+            TextButton(onClick = onOpenRegisterOwner, enabled = !loading) {
+                Text(
+                    text = "¿Eres dueño de un negocio? Registrar mi negocio",
+                    color = AvisaPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Text(
+                text = "Solicita tus credenciales al dueño del negocio. El dueño deberá aprobar tu celular para recibir alertas.",
+                color = AvisaOnSurfaceVariant,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+        }
     }
 }
 

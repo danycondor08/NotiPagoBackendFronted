@@ -32,8 +32,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.tuempresa.avisapago.AvisaPagoApp
+import com.tuempresa.avisapago.data.repository.ApiResult
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,6 +54,7 @@ fun OwnerPermissionsScreen(
     }
     var isConnectionTested by remember { mutableStateOf(false) }
     var isTestingConnection by remember { mutableStateOf(false) }
+    var connectionError by remember { mutableStateOf<String?>(null) }
 
     // Actualiza el estado real de los permisos cada vez que el usuario regresa de Ajustes
     DisposableEffect(lifecycleOwner) {
@@ -215,11 +217,11 @@ fun OwnerPermissionsScreen(
                 }
             )
 
-            // Paso 3: Probar conexión
+            // Paso 3: Probar conexión real contra el backend (GET /health + heartbeat)
             PermissionStepCard(
                 icon = Icons.Default.Wifi,
                 title = "Probar conexión",
-                description = "Envía un aviso de prueba para confirmar que el servicio responde.",
+                description = connectionError ?: "Confirma que el servidor responde y registra el estado de tu celular.",
                 isDone = isConnectionTested,
                 buttonText = when {
                     isTestingConnection -> "Probando..."
@@ -230,9 +232,19 @@ fun OwnerPermissionsScreen(
                     if (!isTestingConnection) {
                         scope.launch {
                             isTestingConnection = true
-                            delay(800) // Luego lo conectamos a tu backend real (GET /health)
+                            connectionError = null
+                            val repo = AvisaPagoApp.instance.repository
+                            when (val r = repo.checkHealth()) {
+                                is ApiResult.Ok -> {
+                                    repo.sendHeartbeat(hasNotificationAccess)
+                                    isConnectionTested = true
+                                }
+                                is ApiResult.Err -> {
+                                    connectionError = r.message
+                                    isConnectionTested = false
+                                }
+                            }
                             isTestingConnection = false
-                            isConnectionTested = true
                         }
                     }
                 }

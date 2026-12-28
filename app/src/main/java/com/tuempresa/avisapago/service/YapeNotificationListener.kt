@@ -4,9 +4,18 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.tuempresa.avisapago.AvisaPagoApp
 import com.tuempresa.avisapago.domain.parser.YapeParser
+import com.tuempresa.avisapago.worker.SyncPaymentsWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class YapeNotificationListener : NotificationListenerService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
@@ -15,11 +24,15 @@ class YapeNotificationListener : NotificationListenerService() {
         // 1. Filtrar estrictamente por el paquete oficial de Yape
         if (sbn.packageName != YapeParser.YAPE_PACKAGE_NAME) return
 
+        val app = AvisaPagoApp.instance
+        val session = app.sessionStore.getSession()
+        if (session == null || session.role != "OWNER") return
+
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-
-        Log.d("AvisaPago", "Notificación Yape recibida -> title: $title | text: $text")
+        val fullText = "$title $text".trim()
+        if (fullText.isBlank()) return
 
         // 2. Parsear el pago (nombre, monto en céntimos y client_id único)
         val payment = YapeParser.parse(
@@ -30,13 +43,24 @@ class YapeNotificationListener : NotificationListenerService() {
         )
 
         if (payment != null) {
-            Log.d(
-                "AvisaPago",
-                "PAGO DETECTADO: ${payment.payerName} | S/ ${payment.amountCents / 100.0} | id=${payment.clientId}"
-            )
-            // TODO: Guardar en Room y enviar a tu backend (POST /payments)
+            Log.d("AvisaPago", "PAGO DETECTADO: id=${payment.clientId} cents=${payment.amountCents}")
+            // 3. Guardar en cola SQLite (cero pérdidas si no hay internet - RF5)
+            app.localStore.enqueuePayment(payment)
+            // 4. Intentar envío inmediato y dejar WorkManager como respaldo si falla
+            serviceScope.launch {
+                val flushed = app.repository.flushPendingPayments()
+                if (!flushed) {
+                    SyncPaymentsWorker.enqueue(applicationContext)
+                }
+            }
         } else {
-            Log.w("AvisaPago", "No se pudo parsear (mandar a 'Por revisar'): $title - $text")
+            Log.w("AvisaPago", "Notificación Yape no reconocida -> enviada a 'Por revisar'")
+            app.localStore.addUnrecognizedNotice(fullText, sbn.postTime)
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
     }
 }
