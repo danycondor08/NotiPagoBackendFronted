@@ -7,6 +7,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -48,8 +49,17 @@ interface AvisaPagoApi {
     @GET("devices/me")
     suspend fun getMyDevice(): Response<DeviceMeResponse>
 
+    @PUT("devices/fcm-token")
+    suspend fun registerFcmToken(@Body body: RegisterFcmTokenRequest): Response<RegisterFcmTokenResponse>
+
     @GET("devices")
     suspend fun listDevices(): Response<DevicesListResponse>
+
+    @PATCH("devices/{id}")
+    suspend fun updateDevice(
+        @Path("id") id: String,
+        @Body body: UpdateDeviceRequest
+    ): Response<DeviceDto>
 
     @POST("devices/{id}/approve")
     suspend fun approveDevice(@Path("id") id: String): Response<DeviceDto>

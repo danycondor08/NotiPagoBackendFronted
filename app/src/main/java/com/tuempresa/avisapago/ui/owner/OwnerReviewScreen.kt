@@ -9,30 +9,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tuempresa.avisapago.AvisaPagoApp
+import com.tuempresa.avisapago.data.local.UnrecognizedNoticeRecord
 import com.tuempresa.avisapago.ui.common.TimeFormatter
 import com.tuempresa.avisapago.ui.theme.*
 
 @Composable
 fun OwnerReviewScreen(
-    modifier: Modifier = Modifier,
-    onBack: () -> Unit = {}
+    pendingNotices: List<UnrecognizedNoticeRecord>,
+    onMarkReviewed: (Long) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val localStore = AvisaPagoApp.instance.localStore
-    val pendingNotices by localStore.unrecognized.collectAsState()
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -51,11 +50,7 @@ fun OwnerReviewScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Volver",
-                                tint = AvisaOnPrimary
-                            )
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = AvisaOnPrimary)
                         }
                         Column {
                             Text("Por revisar", color = AvisaOnPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -94,7 +89,7 @@ fun OwnerReviewScreen(
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.HelpOutline, null, tint = AvisaDelayed, modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, null, tint = AvisaDelayed, modifier = Modifier.size(20.dp))
                         Text(
                             text = "Estos avisos llegaron a tu teléfono, pero la app no pudo interpretar el monto o el cliente. Revísalos manualmente.",
                             color = AvisaOnSurface,
@@ -177,7 +172,7 @@ fun OwnerReviewScreen(
                             }
 
                             Button(
-                                onClick = { localStore.markNoticeReviewed(notice.id) },
+                                onClick = { onMarkReviewed(notice.id) },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = AvisaPrimary, contentColor = AvisaOnPrimary),
                                 modifier = Modifier

@@ -3,44 +3,40 @@ package com.tuempresa.avisapago.ui.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import com.tuempresa.avisapago.AvisaPagoApp
 import com.tuempresa.avisapago.BuildConfig
 import com.tuempresa.avisapago.ui.theme.*
 
 @Composable
 fun SettingsScreen(
-    modifier: Modifier = Modifier,
-    username: String = "cajero_mostrador",
-    roleLabel: String = "Cajero",
-    subtitle: String = "Mostrador principal",
-    onBack: () -> Unit = {},
-    onTestSound: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    state: SettingsUiState,
+    onSoundToggle: (Boolean) -> Unit,
+    onVibrationToggle: (Boolean) -> Unit,
+    onServerUrlChange: (String) -> Unit,
+    onSaveServerUrl: () -> Unit,
+    onTestSound: () -> Unit,
+    onBack: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var soundEnabled by remember { mutableStateOf(true) }
-    var vibrationEnabled by remember { mutableStateOf(true) }
-    var serverUrl by remember { mutableStateOf(AvisaPagoApp.instance.sessionStore.getEffectiveBaseUrl()) }
-    var urlSavedMsg by remember { mutableStateOf<String?>(null) }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -55,25 +51,11 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = AvisaOnPrimary
-                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = AvisaOnPrimary)
                     }
                     Column {
-                        Text(
-                            text = "Ajustes",
-                            color = AvisaOnPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "AvisaPago",
-                            color = AvisaOnPrimaryContainer,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Text("Ajustes", color = AvisaOnPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("AvisaPago", color = AvisaOnPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -90,6 +72,7 @@ fun SettingsScreen(
                         .padding(16.dp)
                 ) {
                     OutlinedButton(
+                        enabled = !state.loggingOut,
                         onClick = onLogout,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, AvisaError.copy(alpha = 0.4f)),
@@ -101,14 +84,10 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .height(50.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Cerrar sesión",
+                            text = if (state.loggingOut) "Cerrando sesión..." else "Cerrar sesión",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -145,25 +124,11 @@ fun SettingsScreen(
                             .background(AvisaPrimary),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = AvisaOnPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Icon(Icons.Default.Person, null, tint = AvisaOnPrimary, modifier = Modifier.size(22.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = username,
-                            color = AvisaOnSurface,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = subtitle,
-                            color = AvisaOnSurfaceVariant,
-                            fontSize = 12.sp
-                        )
+                        Text(state.username, color = AvisaOnSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(state.subtitle, color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                     }
                     Box(
                         modifier = Modifier
@@ -171,22 +136,12 @@ fun SettingsScreen(
                             .background(AvisaSecondaryContainer)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = roleLabel,
-                            color = AvisaPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(state.roleLabel, color = AvisaPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            Text(
-                text = "Alertas en mostrador",
-                color = AvisaOnSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Alertas en mostrador", color = AvisaOnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
             Surface(
                 color = AvisaSurfaceLowest,
@@ -208,29 +163,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.NotificationsActive,
-                                contentDescription = null,
-                                tint = AvisaPrimary
-                            )
+                            Icon(Icons.Default.NotificationsActive, null, tint = AvisaPrimary)
                             Column {
-                                Text(
-                                    text = "Sonido de alerta",
-                                    color = AvisaOnSurface,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Timbre alto al recibir un pago",
-                                    color = AvisaOnSurfaceVariant,
-                                    fontSize = 12.sp
-                                )
+                                Text("Sonido de alerta", color = AvisaOnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Timbre alto al recibir un pago", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                             }
                         }
-                        Switch(
-                            checked = soundEnabled,
-                            onCheckedChange = { soundEnabled = it }
-                        )
+                        Switch(checked = state.soundEnabled, onCheckedChange = onSoundToggle)
                     }
 
                     HorizontalDivider(color = AvisaOutlineVariant)
@@ -245,29 +184,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Vibration,
-                                contentDescription = null,
-                                tint = AvisaPrimary
-                            )
+                            Icon(Icons.Default.Vibration, null, tint = AvisaPrimary)
                             Column {
-                                Text(
-                                    text = "Vibración",
-                                    color = AvisaOnSurface,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Vibrar en cada aviso nuevo",
-                                    color = AvisaOnSurfaceVariant,
-                                    fontSize = 12.sp
-                                )
+                                Text("Vibración", color = AvisaOnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Vibrar en cada aviso nuevo", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                             }
                         }
-                        Switch(
-                            checked = vibrationEnabled,
-                            onCheckedChange = { vibrationEnabled = it }
-                        )
+                        Switch(checked = state.vibrationEnabled, onCheckedChange = onVibrationToggle)
                     }
 
                     OutlinedButton(
@@ -278,30 +201,15 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .height(44.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VolumeUp,
-                            contentDescription = null,
-                            tint = AvisaPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = AvisaPrimary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Probar sonido",
-                            color = AvisaPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("Probar sonido", color = AvisaPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             if (BuildConfig.DEBUG) {
-                Text(
-                    text = "Servidor local (solo debug)",
-                    color = AvisaOnSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Servidor local (solo debug)", color = AvisaOnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Surface(
                     color = AvisaSurfaceLowest,
                     shape = RoundedCornerShape(16.dp),
@@ -313,25 +221,25 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it; urlSavedMsg = null },
+                            value = state.serverUrl,
+                            onValueChange = onServerUrlChange,
                             label = { Text("API Base URL") },
                             supportingText = { Text("Emulador: http://10.0.2.2:3000/api/v1/ · Celular físico: http://TU_IP_LAN:3000/api/v1/") },
                             singleLine = true,
+                            isError = state.urlError != null,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
-                            onClick = {
-                                AvisaPagoApp.instance.repository.updateCustomBaseUrl(serverUrl)
-                                urlSavedMsg = "URL guardada"
-                            },
+                            onClick = onSaveServerUrl,
                             shape = CircleShape,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Guardar URL de pruebas", fontWeight = FontWeight.Bold)
                         }
-                        if (urlSavedMsg != null) {
-                            Text(urlSavedMsg.orEmpty(), color = AvisaConfirmed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (state.urlError != null) {
+                            Text(state.urlError, color = AvisaError, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        } else if (state.urlSavedMsg != null) {
+                            Text(state.urlSavedMsg, color = AvisaConfirmed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

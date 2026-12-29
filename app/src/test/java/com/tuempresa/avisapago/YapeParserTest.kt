@@ -24,6 +24,19 @@ class YapeParserTest {
     }
 
     @Test
+    fun parseaNotificacionCortaYMontoConComaDeMiles() {
+        val parsed = YapeParser.parse(
+            notificationKey = "0|com.bcp.innovacxion.yapeapp|2|null|100",
+            title = "Yape!",
+            text = "María Elena Quispe te envió S/ 1,250.75",
+            postTimeMillis = 1798344961000L
+        )
+        assertNotNull(parsed)
+        assertEquals("María Elena Quispe", parsed!!.payerName)
+        assertEquals(125075L, parsed.amountCents)
+    }
+
+    @Test
     fun dosPagosIgualesConDistintaHoraGeneranDistintoClientId() {
         val p1 = YapeParser.parse("k1", "Yape!", "María te envió S/ 10.00", 1000L)!!
         val p2 = YapeParser.parse("k2", "Yape!", "María te envió S/ 10.00", 2000L)!!
@@ -31,8 +44,8 @@ class YapeParserTest {
     }
 
     @Test
-    fun ignoraNotificacionPromocional() {
-        val parsed = YapeParser.parse("k3", "Yape!", "Aprovecha 20% de descuento hoy", 3000L)
-        assertNull(parsed)
+    fun ignoraNotificacionPromocionalYPagoSaliente() {
+        assertNull(YapeParser.parse("k3", "Yape!", "Aprovecha 20% de descuento hoy", 3000L))
+        assertNull(YapeParser.parse("k4", "Yape!", "Enviaste S/ 20.00 a Carlos Ruiz", 4000L))
     }
 }

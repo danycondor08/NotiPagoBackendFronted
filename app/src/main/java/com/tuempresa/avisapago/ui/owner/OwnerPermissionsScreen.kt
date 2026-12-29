@@ -1,12 +1,10 @@
 package com.tuempresa.avisapago.ui.owner
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.TextUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,35 +30,30 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.tuempresa.avisapago.AvisaPagoApp
-import com.tuempresa.avisapago.data.repository.ApiResult
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.launch
+import com.tuempresa.avisapago.worker.HeartbeatWorker
 
 @Composable
 fun OwnerPermissionsScreen(
-    modifier: Modifier = Modifier,
-    onContinue: () -> Unit = {}
+    state: OwnerPermissionsUiState,
+    onTestConnection: (hasNotificationAccess: Boolean) -> Unit,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
 
     var hasNotificationAccess by remember {
-        mutableStateOf(isNotificationServiceEnabled(context))
+        mutableStateOf(HeartbeatWorker.isNotificationListenerEnabled(context))
     }
     var isBatteryUnrestricted by remember {
         mutableStateOf(isIgnoringBatteryOptimizations(context))
     }
-    var isConnectionTested by remember { mutableStateOf(false) }
-    var isTestingConnection by remember { mutableStateOf(false) }
-    var connectionError by remember { mutableStateOf<String?>(null) }
 
-    // Actualiza el estado real de los permisos cada vez que el usuario regresa de Ajustes
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasNotificationAccess = isNotificationServiceEnabled(context)
+                hasNotificationAccess = HeartbeatWorker.isNotificationListenerEnabled(context)
                 isBatteryUnrestricted = isIgnoringBatteryOptimizations(context)
             }
         }
@@ -71,7 +64,7 @@ fun OwnerPermissionsScreen(
     val completedSteps = listOf(
         hasNotificationAccess,
         isBatteryUnrestricted,
-        isConnectionTested
+        state.isConnectionTested
     ).count { it }
     val allReady = completedSteps == 3
 
@@ -89,18 +82,8 @@ fun OwnerPermissionsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = "AvisaPago",
-                            color = AvisaOnPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Dueño · Configuración inicial",
-                            color = AvisaOnPrimaryContainer,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Text("AvisaPago", color = AvisaOnPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Dueño · Configuración inicial", color = AvisaOnPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
                         modifier = Modifier
@@ -108,12 +91,7 @@ fun OwnerPermissionsScreen(
                             .background(AvisaPrimaryContainer)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = "$completedSteps de 3 listos",
-                            color = AvisaOnPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("$completedSteps de 3 listos", color = AvisaOnPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -135,26 +113,15 @@ fun OwnerPermissionsScreen(
                         onClick = onContinue,
                         enabled = allReady,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AvisaPrimary,
-                            contentColor = AvisaOnPrimary
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = AvisaPrimary, contentColor = AvisaOnPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                     ) {
-                        Text(
-                            text = "Continuar",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("Continuar", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                     if (!allReady) {
-                        Text(
-                            text = "Completa los 3 pasos para continuar",
-                            color = AvisaOnSurfaceVariant,
-                            fontSize = 12.sp
-                        )
+                        Text("Completa los 3 pasos para continuar", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }
@@ -182,7 +149,6 @@ fun OwnerPermissionsScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Paso 1: Notificaciones
             PermissionStepCard(
                 icon = Icons.Default.NotificationsActive,
                 title = "Permitir acceso a notificaciones",
@@ -194,7 +160,6 @@ fun OwnerPermissionsScreen(
                 }
             )
 
-            // Paso 2: Batería
             PermissionStepCard(
                 icon = Icons.Default.BatteryChargingFull,
                 title = "Quitar restricción de batería",
@@ -208,7 +173,6 @@ fun OwnerPermissionsScreen(
                     try {
                         context.startActivity(requestIntent)
                     } catch (_: Exception) {
-                        // Fallback: abre los detalles de AvisaPago para cambiar Batería manualmente
                         val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.parse("package:${context.packageName}")
                         }
@@ -217,37 +181,18 @@ fun OwnerPermissionsScreen(
                 }
             )
 
-            // Paso 3: Probar conexión real contra el backend (GET /health + heartbeat)
             PermissionStepCard(
                 icon = Icons.Default.Wifi,
                 title = "Probar conexión",
-                description = connectionError ?: "Confirma que el servidor responde y registra el estado de tu celular.",
-                isDone = isConnectionTested,
+                description = state.connectionError
+                    ?: "Confirma que el servidor responde y registra el estado de tu celular.",
+                isDone = state.isConnectionTested,
                 buttonText = when {
-                    isTestingConnection -> "Probando..."
-                    isConnectionTested -> "Conexión verificada"
+                    state.isTestingConnection -> "Probando..."
+                    state.isConnectionTested -> "Conexión verificada"
                     else -> "Probar conexión"
                 },
-                onClick = {
-                    if (!isTestingConnection) {
-                        scope.launch {
-                            isTestingConnection = true
-                            connectionError = null
-                            val repo = AvisaPagoApp.instance.repository
-                            when (val r = repo.checkHealth()) {
-                                is ApiResult.Ok -> {
-                                    repo.sendHeartbeat(hasNotificationAccess)
-                                    isConnectionTested = true
-                                }
-                                is ApiResult.Err -> {
-                                    connectionError = r.message
-                                    isConnectionTested = false
-                                }
-                            }
-                            isTestingConnection = false
-                        }
-                    }
-                }
+                onClick = { onTestConnection(hasNotificationAccess) }
             )
         }
     }
@@ -296,13 +241,7 @@ private fun PermissionStepCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = title,
-                            color = AvisaOnSurface,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Text(title, color = AvisaOnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
@@ -319,11 +258,7 @@ private fun PermissionStepCard(
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = description,
-                        color = AvisaOnSurfaceVariant,
-                        fontSize = 13.sp
-                    )
+                    Text(description, color = AvisaOnSurfaceVariant, fontSize = 13.sp)
                 }
             }
 
@@ -344,18 +279,6 @@ private fun PermissionStepCard(
             }
         }
     }
-}
-
-private fun isNotificationServiceEnabled(context: Context): Boolean {
-    val pkgName = context.packageName
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-    if (!TextUtils.isEmpty(flat)) {
-        for (name in flat.split(":")) {
-            val cn = ComponentName.unflattenFromString(name)
-            if (cn != null && TextUtils.equals(pkgName, cn.packageName)) return true
-        }
-    }
-    return false
 }
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {

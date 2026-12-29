@@ -1,7 +1,5 @@
 package com.tuempresa.avisapago.ui.cashier
 
-import android.media.AudioManager
-import android.media.ToneGenerator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,15 +8,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,11 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tuempresa.avisapago.AvisaPagoApp
-import com.tuempresa.avisapago.data.repository.ApiResult
-import com.tuempresa.avisapago.ui.common.TimeFormatter
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.delay
 
 data class CashierPaymentUi(
     val id: String,
@@ -44,95 +38,29 @@ data class CashierPaymentUi(
 
 @Composable
 fun CashierLiveScreen(
-    modifier: Modifier = Modifier,
-    businessName: String = "Mostrador",
-    onNewPaymentAlert: (CashierPaymentUi) -> Unit = {},
-    onDeviceRevoked: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    state: CashierLiveUiState,
+    onToggleMute: () -> Unit,
+    onTestSound: () -> Unit,
+    onDismissAlert: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val repo = AvisaPagoApp.instance.repository
-    var alertsMuted by remember { mutableStateOf(false) }
-
-    var isOwnerOnline by remember { mutableStateOf(true) }
-    var lastSignalText by remember { mutableStateOf("--:--") }
-    var totalTodayFormatted by remember { mutableStateOf("S/ 0.00") }
-    var totalCount by remember { mutableIntStateOf(0) }
-    var payments by remember { mutableStateOf<List<CashierPaymentUi>>(emptyList()) }
-    var highestSeenSeq by remember { mutableLongStateOf(-1L) }
-    var errorBanner by remember { mutableStateOf<String?>(null) }
-
-    fun playBeep() {
-        if (alertsMuted) return
-        runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 350)
-        }
+    // Overlay a pantalla completa sin destruir CashierLiveScreen ni perder el cursor
+    val alert = state.activeAlertPayment
+    if (alert != null) {
+        CashierNewPaymentScreen(
+            modifier = modifier,
+            amountFormatted = alert.amountFormatted,
+            payerName = alert.payerName,
+            source = alert.source,
+            timeText = alert.timeText,
+            onDismiss = onDismissAlert
+        )
+        return
     }
 
-    // Sincronización en tiempo real cada 4 s (respaldo local mientras se conecta FCM)
-    LaunchedEffect(Unit) {
-        while (true) {
-            when (val statusRes = repo.getStatus()) {
-                is ApiResult.Ok -> {
-                    isOwnerOnline = statusRes.data.ownerOnline
-                    lastSignalText = TimeFormatter.formatIsoTime(statusRes.data.lastSeenAt)
-                }
-                is ApiResult.Err -> {
-                    if (statusRes.code == "DEVICE_REVOKED" || statusRes.code == "DEVICE_NOT_AUTHORIZED") {
-                        onDeviceRevoked()
-                        break
-                    }
-                }
-            }
-
-            when (val payRes = repo.listTodayPayments(after = 0)) {
-                is ApiResult.Ok -> {
-                    errorBanner = null
-                    val body = payRes.data
-                    totalTodayFormatted = body.summary?.totalText ?: "S/ 0.00"
-                    totalCount = body.summary?.count ?: body.items.size
-                    val mapped = body.items.reversed().map { p ->
-                        CashierPaymentUi(
-                            id = p.id,
-                            seq = p.seq,
-                            payerName = p.payerName,
-                            amountFormatted = p.amountText,
-                            timeText = TimeFormatter.formatIsoTime(p.capturedAt),
-                            source = p.source,
-                            isDelayed = p.isLate
-                        )
-                    }
-                    // Confirmar recepción de cualquier pago nuevo que no tenga deliveredAt
-                    body.items.filter { it.deliveredAt == null }.forEach { p ->
-                        repo.markDelivered(p.id)
-                    }
-
-                    val newest = mapped.firstOrNull()
-                    if (newest != null) {
-                        if (highestSeenSeq >= 0 && newest.seq > highestSeenSeq) {
-                            playBeep()
-                            onNewPaymentAlert(newest)
-                        }
-                        highestSeenSeq = maxOf(highestSeenSeq, newest.seq)
-                    } else if (highestSeenSeq < 0) {
-                        highestSeenSeq = 0L
-                    }
-                    payments = mapped
-                }
-                is ApiResult.Err -> {
-                    if (payRes.code == "DEVICE_REVOKED" || payRes.code == "DEVICE_NOT_AUTHORIZED") {
-                        onDeviceRevoked()
-                        break
-                    }
-                    errorBanner = payRes.message
-                }
-            }
-            delay(4000)
-        }
-    }
-
-    val latestPayment = payments.firstOrNull()
-    val previousPayments = if (payments.size > 1) payments.drop(1) else emptyList()
+    val latestPayment = state.payments.firstOrNull()
+    val previousPayments = if (state.payments.size > 1) state.payments.drop(1) else emptyList()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -153,7 +81,7 @@ fun CashierLiveScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = businessName.ifBlank { "AvisaPago" },
+                                text = state.businessName.ifBlank { "AvisaPago" },
                                 color = AvisaOnPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
@@ -170,14 +98,18 @@ fun CashierLiveScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(
-                                onClick = { alertsMuted = !alertsMuted },
+                                onClick = onToggleMute,
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
                                     .background(AvisaPrimaryContainer)
                             ) {
                                 Icon(
-                                    imageVector = if (alertsMuted) Icons.Default.NotificationsOff else Icons.Default.VolumeUp,
+                                    imageVector = if (state.alertsMuted) {
+                                        Icons.Default.NotificationsOff
+                                    } else {
+                                        Icons.AutoMirrored.Filled.VolumeUp
+                                    },
                                     contentDescription = "Sonido",
                                     tint = AvisaOnPrimary,
                                     modifier = Modifier.size(20.dp)
@@ -200,7 +132,7 @@ fun CashierLiveScreen(
                         }
                     }
 
-                    if (isOwnerOnline) {
+                    if (state.isOwnerOnline) {
                         Surface(color = AvisaConfirmed, modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -237,7 +169,7 @@ fun CashierLiveScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Verifica los pagos por otro medio. Última señal: $lastSignalText",
+                                        text = "Verifica los pagos por otro medio. Última señal: ${state.lastSignalText}",
                                         color = AvisaOnPrimary.copy(alpha = 0.9f),
                                         fontSize = 11.sp
                                     )
@@ -261,30 +193,19 @@ fun CashierLiveScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = {
-                            playBeep()
-                            onNewPaymentAlert(
-                                latestPayment ?: CashierPaymentUi(
-                                    id = "demo",
-                                    seq = 0,
-                                    payerName = "Cliente de prueba",
-                                    amountFormatted = "S/ 25.00",
-                                    timeText = "Ahora"
-                                )
-                            )
-                        },
+                        onClick = onTestSound,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = AvisaPrimary, contentColor = AvisaOnPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
-                        Icon(Icons.Default.VolumeUp, null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Probar sonido de alerta", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
-                        onClick = { alertsMuted = !alertsMuted },
+                        onClick = onToggleMute,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, AvisaOutlineVariant),
                         modifier = Modifier
@@ -294,7 +215,7 @@ fun CashierLiveScreen(
                         Icon(Icons.Default.NotificationsOff, null, tint = AvisaOnSurface, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (alertsMuted) "Activar alertas" else "Silenciar alertas",
+                            text = if (state.alertsMuted) "Activar alertas" else "Silenciar alertas",
                             color = AvisaOnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -311,7 +232,7 @@ fun CashierLiveScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (errorBanner != null) {
+            if (state.errorBanner != null) {
                 item {
                     Surface(
                         color = AvisaErrorContainer,
@@ -320,7 +241,7 @@ fun CashierLiveScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = errorBanner.orEmpty(),
+                            text = state.errorBanner,
                             color = AvisaError,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -346,9 +267,9 @@ fun CashierLiveScreen(
                     ) {
                         Column {
                             Text("Total del día", color = AvisaOnSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("$totalCount pagos recibidos", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
+                            Text("${state.totalCount} pagos recibidos", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                         }
-                        Text(totalTodayFormatted, color = AvisaOnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(state.totalTodayFormatted, color = AvisaOnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

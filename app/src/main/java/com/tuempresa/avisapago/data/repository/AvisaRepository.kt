@@ -6,6 +6,8 @@ import com.tuempresa.avisapago.data.local.LocalPaymentStore
 import com.tuempresa.avisapago.data.local.SessionStore
 import com.tuempresa.avisapago.data.local.StoredSession
 import com.tuempresa.avisapago.data.remote.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 import java.io.IOException
 
@@ -21,11 +23,15 @@ class AvisaRepository(
     private val networkClient: NetworkClient
 ) {
     private val gson = Gson()
+    private val flushMutex = Mutex()
     private val api: AvisaPagoApi get() = networkClient.api()
 
-    fun updateCustomBaseUrl(url: String) {
-        sessionStore.saveCustomBaseUrl(url)
-        networkClient.invalidateClient()
+    fun updateCustomBaseUrl(url: String): String? {
+        val error = sessionStore.saveCustomBaseUrl(url)
+        if (error == null) {
+            networkClient.invalidateClient()
+        }
+        return error
     }
 
     suspend fun checkHealth(): ApiResult<HealthResponse> = safeCall { api.health() }
@@ -99,11 +105,27 @@ class AvisaRepository(
         return res
     }
 
+    /** Registra o renueva el token FCM de este celular (listo para enchufar Firebase). */
+    suspend fun registerFcmToken(fcmToken: String): ApiResult<RegisterFcmTokenResponse> =
+        safeCall {
+            api.registerFcmToken(
+                RegisterFcmTokenRequest(
+                    installationId = sessionStore.getOrCreateInstallationId(),
+                    fcmToken = fcmToken,
+                    appVersion = BuildConfig.VERSION_NAME,
+                    deviceName = sessionStore.deviceDisplayName()
+                )
+            )
+        }
+
     suspend fun listDevices(): ApiResult<List<DeviceDto>> =
         when (val r = safeCall { api.listDevices() }) {
             is ApiResult.Ok -> ApiResult.Ok(r.data.items)
             is ApiResult.Err -> r
         }
+
+    suspend fun updateDeviceName(id: String, deviceName: String): ApiResult<DeviceDto> =
+        safeCall { api.updateDevice(id, UpdateDeviceRequest(deviceName.trim())) }
 
     suspend fun approveDevice(id: String): ApiResult<DeviceDto> =
         safeCall { api.approveDevice(id) }
@@ -120,13 +142,33 @@ class AvisaRepository(
     suspend fun createCashier(
         username: String,
         password: String,
-        displayName: String
+        displayName: String,
+        isActive: Boolean = true
     ): ApiResult<CashierDto> = safeCall {
         api.createCashier(
             CreateCashierRequest(
                 username = username.trim().lowercase(),
                 password = password,
-                displayName = displayName.trim().ifBlank { null }
+                displayName = displayName.trim().ifBlank { null },
+                isActive = isActive
+            )
+        )
+    }
+
+    suspend fun updateCashier(
+        id: String,
+        username: String? = null,
+        displayName: String? = null,
+        password: String? = null,
+        isActive: Boolean? = null
+    ): ApiResult<CashierDto> = safeCall {
+        api.updateCashier(
+            id,
+            UpdateCashierRequest(
+                username = username?.trim()?.lowercase()?.ifBlank { null },
+                displayName = displayName?.trim()?.ifBlank { null },
+                password = password?.ifEmpty { null },
+                isActive = isActive
             )
         )
     }
@@ -137,12 +179,51 @@ class AvisaRepository(
     suspend fun deleteCashier(id: String): ApiResult<Unit> =
         safeCall { api.deleteCashier(id) }
 
-    suspend fun listTodayPayments(after: Long = 0): ApiResult<PaymentsListResponse> {
-        val res = safeCall { api.listPayments(after = after, limit = 100, day = "today") }
-        if (res is ApiResult.Ok) {
-            sessionStore.saveLastSeq(res.data.nextCursor)
+    /**
+     * Trae TODOS los pagos del día posteriores a `after` usando paginación por
+     * cursor (`seq ASC`, hasta 200 por página). Sin tope de 100 pagos/día.
+     */
+    suspend fun fetchTodayPaymentsSince(after: Long = 0): ApiResult<PaymentsListResponse> {
+        var cursor = after
+        val collected = mutableListOf<PaymentDto>()
+        var latestSummary: PaymentsSummaryDto? = null
+        var pages = 0
+
+        while (pages < 25) {
+            pages++
+            when (val res = safeCall { api.listPayments(after = cursor, limit = 200, day = "today") }) {
+                is ApiResult.Err -> return res
+                is ApiResult.Ok -> {
+                    val body = res.data
+                    collected.addAll(body.items)
+                    latestSummary = body.summary ?: latestSummary
+                    if (body.nextCursor > cursor) {
+                        cursor = body.nextCursor
+                    }
+                    if (!body.hasMore || body.items.isEmpty()) {
+                        sessionStore.saveLastSeq(cursor)
+                        return ApiResult.Ok(
+                            PaymentsListResponse(
+                                items = collected,
+                                nextCursor = cursor,
+                                hasMore = false,
+                                summary = latestSummary
+                            )
+                        )
+                    }
+                }
+            }
         }
-        return res
+
+        sessionStore.saveLastSeq(cursor)
+        return ApiResult.Ok(
+            PaymentsListResponse(
+                items = collected,
+                nextCursor = cursor,
+                hasMore = true,
+                summary = latestSummary
+            )
+        )
     }
 
     suspend fun markDelivered(paymentId: String): ApiResult<PaymentDto> =
@@ -164,10 +245,10 @@ class AvisaRepository(
     suspend fun getStatus(): ApiResult<StatusResponse> = safeCall { api.getStatus() }
 
     /**
-     * Drena la cola offline en SQLite hacia POST /payments.
-     * Devuelve true si todos los pendientes fueron sincronizados (o no había ninguno).
+     * Drena la cola offline en SQLite hacia POST /payments bajo `Mutex` para
+     * evitar lotes paralelos redundantes entre Listener, UI y WorkManager.
      */
-    suspend fun flushPendingPayments(): Boolean {
+    suspend fun flushPendingPayments(): Boolean = flushMutex.withLock {
         val session = sessionStore.getSession() ?: return false
         if (session.role != "OWNER") return true
 
@@ -193,7 +274,6 @@ class AvisaRepository(
             when (res) {
                 is ApiResult.Ok -> localStore.markPaymentSynced(item.clientId)
                 is ApiResult.Err -> {
-                    // 409 o 422 no se arreglan reintentando: los marcamos para no bloquear la cola
                     if (res.httpStatus == 409 || res.httpStatus == 422) {
                         localStore.markPaymentSynced(item.clientId)
                     } else {
@@ -203,7 +283,7 @@ class AvisaRepository(
                 }
             }
         }
-        return allOk
+        allOk
     }
 
     private suspend fun <T> safeCall(block: suspend () -> Response<T>): ApiResult<T> {
@@ -215,7 +295,11 @@ class AvisaRepository(
             } else {
                 val raw = response.errorBody()?.string()
                 val parsed = runCatching { gson.fromJson(raw, ApiErrorEnvelope::class.java) }.getOrNull()
-                val msg = parsed?.error?.message ?: "Error del servidor (${response.code()})"
+                val detailMsg = parsed?.error?.details?.firstOrNull()?.let { d ->
+                    if (!d.field.isNullOrBlank() && !d.message.isNullOrBlank()) "${d.field}: ${d.message}"
+                    else d.message
+                }
+                val msg = detailMsg ?: parsed?.error?.message ?: "Error del servidor (${response.code()})"
                 ApiResult.Err(msg, parsed?.error?.code, response.code())
             }
         } catch (_: IOException) {

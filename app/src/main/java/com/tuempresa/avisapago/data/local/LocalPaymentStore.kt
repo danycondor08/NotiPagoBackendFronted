@@ -5,9 +5,14 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.tuempresa.avisapago.domain.parser.ParsedYapePayment
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PendingPaymentRecord(
     val clientId: String,
@@ -25,12 +30,14 @@ data class UnrecognizedNoticeRecord(
 )
 
 /**
- * Cola persistente en SQLite (sobrevive a reinicios y falta de internet - RF5):
- *  - `pending_payments`: pagos capturados esperando envío exitoso al backend.
- *  - `unrecognized_notices`: notificaciones de Yape que el parser no reconoció ("Por revisar").
+ * Cola local persistente en SQLite (solo caché offline temporal; la fuente de
+ * verdad es PostgreSQL en el backend). Todas las lecturas/escrituras se ejecutan
+ * fuera del hilo principal (`Dispatchers.IO`).
  */
 class LocalPaymentStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _pendingCount = MutableStateFlow(0)
     val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
@@ -39,7 +46,8 @@ class LocalPaymentStore(context: Context) :
     val unrecognized: StateFlow<List<UnrecognizedNoticeRecord>> = _unrecognized.asStateFlow()
 
     init {
-        refreshFlows()
+        // Carga inicial en segundo plano para no bloquear AvisaPagoApp.onCreate()
+        ioScope.launch { refreshFlowsBlocking() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -71,7 +79,7 @@ class LocalPaymentStore(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun enqueuePayment(payment: ParsedYapePayment) {
+    suspend fun enqueuePayment(payment: ParsedYapePayment) = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
             put("client_id", payment.clientId)
             put("payer_name", payment.payerName)
@@ -88,10 +96,10 @@ class LocalPaymentStore(context: Context) :
             values,
             SQLiteDatabase.CONFLICT_IGNORE
         )
-        refreshFlows()
+        refreshFlowsBlocking()
     }
 
-    fun getPendingPayments(): List<PendingPaymentRecord> {
+    suspend fun getPendingPayments(): List<PendingPaymentRecord> = withContext(Dispatchers.IO) {
         val list = mutableListOf<PendingPaymentRecord>()
         readableDatabase.rawQuery(
             "SELECT client_id, payer_name, amount_cents, raw_text, captured_at_ms, attempts " +
@@ -111,39 +119,40 @@ class LocalPaymentStore(context: Context) :
                 )
             }
         }
-        return list
+        list
     }
 
-    fun markPaymentSynced(clientId: String) {
+    suspend fun markPaymentSynced(clientId: String) = withContext(Dispatchers.IO) {
         val values = ContentValues().apply { put("synced", 1) }
         writableDatabase.update("pending_payments", values, "client_id = ?", arrayOf(clientId))
-        refreshFlows()
+        refreshFlowsBlocking()
     }
 
-    fun incrementPaymentAttempt(clientId: String) {
+    suspend fun incrementPaymentAttempt(clientId: String) = withContext(Dispatchers.IO) {
         writableDatabase.execSQL(
             "UPDATE pending_payments SET attempts = attempts + 1 WHERE client_id = ?",
             arrayOf(clientId)
         )
     }
 
-    fun addUnrecognizedNotice(rawText: String, capturedAtMillis: Long) {
-        val values = ContentValues().apply {
-            put("raw_text", rawText.take(500))
-            put("captured_at_ms", capturedAtMillis)
-            put("reviewed", 0)
+    suspend fun addUnrecognizedNotice(rawText: String, capturedAtMillis: Long) =
+        withContext(Dispatchers.IO) {
+            val values = ContentValues().apply {
+                put("raw_text", rawText.take(500))
+                put("captured_at_ms", capturedAtMillis)
+                put("reviewed", 0)
+            }
+            writableDatabase.insert("unrecognized_notices", null, values)
+            refreshFlowsBlocking()
         }
-        writableDatabase.insert("unrecognized_notices", null, values)
-        refreshFlows()
-    }
 
-    fun markNoticeReviewed(id: Long) {
+    suspend fun markNoticeReviewed(id: Long) = withContext(Dispatchers.IO) {
         val values = ContentValues().apply { put("reviewed", 1) }
         writableDatabase.update("unrecognized_notices", values, "id = ?", arrayOf(id.toString()))
-        refreshFlows()
+        refreshFlowsBlocking()
     }
 
-    fun refreshFlows() {
+    private fun refreshFlowsBlocking() {
         var count = 0
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM pending_payments WHERE synced = 0",

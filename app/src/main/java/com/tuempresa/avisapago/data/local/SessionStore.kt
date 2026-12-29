@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.tuempresa.avisapago.BuildConfig
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 data class StoredSession(
@@ -110,21 +111,50 @@ class SessionStore(context: Context) {
         }
     }
 
+    fun isSoundEnabled(): Boolean = prefs.getBoolean(KEY_SOUND_ENABLED, true)
+    fun setSoundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUND_ENABLED, enabled).apply()
+    }
+
+    fun isVibrationEnabled(): Boolean = prefs.getBoolean(KEY_VIBRATION_ENABLED, true)
+    fun setVibrationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIBRATION_ENABLED, enabled).apply()
+    }
+
     /** En debug permite cambiar la URL (ej. IP LAN para celular físico). */
     fun getEffectiveBaseUrl(): String {
         if (BuildConfig.DEBUG) {
             val custom = prefs.getString(KEY_CUSTOM_URL, null)?.trim()
-            if (!custom.isNullOrBlank()) {
-                return if (custom.endsWith("/")) custom else "$custom/"
-            }
+            val normalized = normalizeValidBaseUrl(custom)
+            if (normalized != null) return normalized
         }
         return BuildConfig.API_BASE_URL
     }
 
-    fun saveCustomBaseUrl(url: String) {
-        if (!BuildConfig.DEBUG) return
+    /**
+     * Guarda una URL personalizada en debug (o vuelve a la por defecto si viene vacía).
+     * Devuelve `null` si es válida, o un mensaje de error si el formato es inválido.
+     */
+    fun saveCustomBaseUrl(url: String): String? {
+        if (!BuildConfig.DEBUG) return null
         val clean = url.trim()
-        prefs.edit().putString(KEY_CUSTOM_URL, clean.ifBlank { null }).apply()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_CUSTOM_URL).apply()
+            return null
+        }
+        val normalized = normalizeValidBaseUrl(clean)
+            ?: return "URL inválida. Usa http:// o https:// (ej. http://192.168.1.10:3000/api/v1/)"
+        prefs.edit().putString(KEY_CUSTOM_URL, normalized).apply()
+        return null
+    }
+
+    private fun normalizeValidBaseUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val withSlash = if (raw.endsWith("/")) raw else "$raw/"
+        val parsed = withSlash.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http" && parsed.scheme != "https") return null
+        if (parsed.host.isBlank()) return null
+        return withSlash
     }
 
     fun clearSession() {
@@ -156,5 +186,7 @@ class SessionStore(context: Context) {
         private const val KEY_DEVICE_STATUS = "device_status"
         private const val KEY_LAST_SEQ = "last_seq"
         private const val KEY_CUSTOM_URL = "custom_base_url"
+        private const val KEY_SOUND_ENABLED = "alert_sound_enabled"
+        private const val KEY_VIBRATION_ENABLED = "alert_vibration_enabled"
     }
 }

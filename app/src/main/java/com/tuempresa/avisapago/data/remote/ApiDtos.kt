@@ -4,9 +4,15 @@ data class ApiErrorEnvelope(
     val error: ApiErrorBody? = null
 )
 
+data class ApiErrorDetail(
+    val field: String? = null,
+    val message: String? = null
+)
+
 data class ApiErrorBody(
     val code: String? = null,
-    val message: String? = null
+    val message: String? = null,
+    val details: List<ApiErrorDetail>? = null
 )
 
 data class HealthResponse(
@@ -67,10 +73,12 @@ data class SessionResponse(
 data class CreateCashierRequest(
     val username: String,
     val password: String,
-    val displayName: String? = null
+    val displayName: String? = null,
+    val isActive: Boolean = true
 )
 
 data class UpdateCashierRequest(
+    val username: String? = null,
     val displayName: String? = null,
     val password: String? = null,
     val isActive: Boolean? = null
@@ -116,6 +124,10 @@ data class DeviceDto(
     val user: DeviceUserRefDto
 )
 
+data class UpdateDeviceRequest(
+    val deviceName: String
+)
+
 data class DevicesListResponse(
     val items: List<DeviceDto>
 )
@@ -127,6 +139,21 @@ data class DeviceMeResponse(
     val status: String,
     val approvedAt: String?,
     val revokedAt: String?
+)
+
+data class RegisterFcmTokenRequest(
+    val installationId: String,
+    val fcmToken: String,
+    val appVersion: String? = null,
+    val deviceName: String? = null
+)
+
+data class RegisterFcmTokenResponse(
+    val id: String,
+    val installationId: String,
+    val status: String,
+    val appVersion: String?,
+    val lastSeenAt: String?
 )
 
 data class CreatePaymentRequest(

@@ -6,9 +6,12 @@ import java.util.Locale
 import java.util.TimeZone
 
 object TimeFormatter {
+    private val localePe: Locale = Locale.forLanguageTag("es-PE")
     private val isoParsers = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
     )
 
     fun formatIsoTime(iso: String?): String {
@@ -18,7 +21,7 @@ object TimeFormatter {
     }
 
     fun formatMillis(millis: Long): String {
-        val out = SimpleDateFormat("hh:mm a", Locale("es", "PE"))
+        val out = SimpleDateFormat("hh:mm a", localePe)
         out.timeZone = TimeZone.getDefault()
         return out.format(Date(millis))
     }
@@ -27,7 +30,9 @@ object TimeFormatter {
         for (pattern in isoParsers) {
             try {
                 val sdf = SimpleDateFormat(pattern, Locale.US)
-                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                if (pattern.endsWith("'Z'")) {
+                    sdf.timeZone = TimeZone.getTimeZone("UTC")
+                }
                 return sdf.parse(iso)
             } catch (_: Exception) {
                 // prueba siguiente formato

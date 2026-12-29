@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -14,40 +15,31 @@ import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tuempresa.avisapago.AvisaPagoApp
-import com.tuempresa.avisapago.data.local.StoredSession
-import com.tuempresa.avisapago.data.repository.ApiResult
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.launch
 
-/**
- * Pantalla de registro EXCLUSIVA para dueños de negocio.
- * Crea un negocio aislado, el usuario OWNER y aprueba automáticamente este móvil.
- */
 @Composable
 fun OwnerRegisterScreen(
-    modifier: Modifier = Modifier,
+    state: RegisterOwnerUiState,
+    onBusinessNameChange: (String) -> Unit,
+    onDisplayNameChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onTogglePasswordVisible: () -> Unit,
+    onSubmit: () -> Unit,
     onBack: () -> Unit,
-    onRegistered: (StoredSession) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
-    var businessName by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AvisaBackground,
@@ -60,25 +52,12 @@ fun OwnerRegisterScreen(
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack, enabled = !loading) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = AvisaOnPrimary
-                        )
+                    IconButton(onClick = onBack, enabled = !state.loading) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = AvisaOnPrimary)
                     }
                     Column {
-                        Text(
-                            text = "Registrar negocio",
-                            color = AvisaOnPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Cuenta exclusiva para el dueño",
-                            color = AvisaOnPrimaryContainer,
-                            fontSize = 12.sp
-                        )
+                        Text("Registrar negocio", color = AvisaOnPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Cuenta exclusiva para el dueño", color = AvisaOnPrimaryContainer, fontSize = 12.sp)
                     }
                 }
             }
@@ -114,28 +93,15 @@ fun OwnerRegisterScreen(
                                 .background(AvisaSecondaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Store,
-                                contentDescription = null,
-                                tint = AvisaPrimary
-                            )
+                            Icon(Icons.Default.Store, null, tint = AvisaPrimary)
                         }
                         Column {
-                            Text(
-                                text = "Crea tu espacio privado",
-                                color = AvisaOnSurface,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Luego podrás crear cajeros y aprobar sus celulares.",
-                                color = AvisaOnSurfaceVariant,
-                                fontSize = 12.sp
-                            )
+                            Text("Crea tu espacio privado", color = AvisaOnSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("Luego podrás crear cajeros y aprobar sus celulares.", color = AvisaOnSurfaceVariant, fontSize = 12.sp)
                         }
                     }
 
-                    if (errorMessage != null) {
+                    if (state.errorMessage != null) {
                         Surface(
                             color = AvisaErrorContainer,
                             shape = RoundedCornerShape(12.dp),
@@ -148,14 +114,14 @@ fun OwnerRegisterScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(Icons.Default.Error, null, tint = AvisaError, modifier = Modifier.size(18.dp))
-                                Text(errorMessage.orEmpty(), color = AvisaError, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(state.errorMessage, color = AvisaError, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
 
                     OutlinedTextField(
-                        value = businessName,
-                        onValueChange = { businessName = it; errorMessage = null },
+                        value = state.businessName,
+                        onValueChange = onBusinessNameChange,
                         label = { Text("Nombre del negocio") },
                         placeholder = { Text("Ej. Bodega San Martín") },
                         singleLine = true,
@@ -164,8 +130,8 @@ fun OwnerRegisterScreen(
                     )
 
                     OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it; errorMessage = null },
+                        value = state.displayName,
+                        onValueChange = onDisplayNameChange,
                         label = { Text("Tu nombre (opcional)") },
                         placeholder = { Text("Ej. Carlos Ruiz") },
                         singleLine = true,
@@ -174,26 +140,40 @@ fun OwnerRegisterScreen(
                     )
 
                     OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMessage = null },
+                        value = state.username,
+                        onValueChange = onUsernameChange,
                         label = { Text("Usuario del dueño") },
                         placeholder = { Text("ej. dueno_sanmartin") },
                         supportingText = { Text("Minúsculas, números, punto o guion bajo (mín. 3)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Ascii
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; errorMessage = null },
+                        value = state.password,
+                        onValueChange = onPasswordChange,
                         label = { Text("Contraseña (mín. 8 caracteres)") },
                         singleLine = true,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password
+                        ),
+                        visualTransformation = if (state.passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
                         trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            IconButton(onClick = onTogglePasswordVisible) {
                                 Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    imageVector = if (state.passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = null
                                 )
                             }
@@ -203,41 +183,15 @@ fun OwnerRegisterScreen(
                     )
 
                     Button(
-                        enabled = !loading,
-                        onClick = {
-                            if (businessName.trim().length < 2) {
-                                errorMessage = "Ingresa el nombre de tu negocio"
-                                return@Button
-                            }
-                            if (username.trim().length < 3 || password.length < 8) {
-                                errorMessage = "Usuario (mín. 3) y contraseña (mín. 8) requeridos"
-                                return@Button
-                            }
-                            scope.launch {
-                                loading = true
-                                errorMessage = null
-                                when (val res = AvisaPagoApp.instance.repository.registerOwner(
-                                    businessName = businessName,
-                                    displayName = displayName,
-                                    username = username,
-                                    password = password
-                                )) {
-                                    is ApiResult.Ok -> onRegistered(res.data)
-                                    is ApiResult.Err -> errorMessage = res.message
-                                }
-                                loading = false
-                            }
-                        },
+                        enabled = !state.loading,
+                        onClick = onSubmit,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AvisaPrimary,
-                            contentColor = AvisaOnPrimary
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = AvisaPrimary, contentColor = AvisaOnPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                     ) {
-                        if (loading) {
+                        if (state.loading) {
                             CircularProgressIndicator(
                                 color = AvisaOnPrimary,
                                 strokeWidth = 2.dp,

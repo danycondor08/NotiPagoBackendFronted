@@ -10,7 +10,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,53 +18,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tuempresa.avisapago.AvisaPagoApp
-import com.tuempresa.avisapago.data.repository.ApiResult
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.delay
 
-/**
- * Pantalla mostrada al cajero cuando inicia sesión desde un móvil nuevo.
- * Consulta `GET /api/v1/devices/me` cada 3 s y entra automáticamente
- * apenas el dueño presiona "Aprobar" en su celular.
- */
 @Composable
 fun CashierPendingApprovalScreen(
-    modifier: Modifier = Modifier,
-    businessName: String,
-    deviceName: String,
-    onApproved: () -> Unit,
-    onLogout: () -> Unit
+    state: PendingApprovalUiState,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var status by remember { mutableStateOf("PENDING") }
-    var lastError by remember { mutableStateOf<String?>(null) }
+    val isRevoked = state.status == "REVOKED"
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            when (val res = AvisaPagoApp.instance.repository.getMyDeviceStatus()) {
-                is ApiResult.Ok -> {
-                    status = res.data.status
-                    lastError = null
-                    if (status == "APPROVED") {
-                        onApproved()
-                        break
-                    }
-                    if (status == "REVOKED") break
-                }
-                is ApiResult.Err -> {
-                    lastError = res.message
-                }
-            }
-            delay(3000)
-        }
-    }
-
-    val isRevoked = status == "REVOKED"
-
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = AvisaBackground
-    ) {
+    Surface(modifier = modifier.fillMaxSize(), color = AvisaBackground) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -103,9 +67,9 @@ fun CashierPendingApprovalScreen(
 
             Text(
                 text = if (isRevoked) {
-                    "El dueño de $businessName revocó el acceso de este celular."
+                    "El dueño de ${state.businessName} revocó el acceso de este celular."
                 } else {
-                    "Pídele al dueño de $businessName que apruebe este móvil ($deviceName) desde su panel de Cajeros y Móviles."
+                    "Pídele al dueño de ${state.businessName} que apruebe este móvil (${state.deviceName}) desde su panel de Cajeros y Móviles."
                 },
                 color = AvisaOnSurfaceVariant,
                 fontSize = 14.sp,
@@ -140,9 +104,9 @@ fun CashierPendingApprovalScreen(
                 }
             }
 
-            if (lastError != null) {
+            if (state.lastError != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(text = lastError.orEmpty(), color = AvisaError, fontSize = 12.sp)
+                Text(text = state.lastError, color = AvisaError, fontSize = 12.sp)
             }
 
             Spacer(modifier = Modifier.height(32.dp))

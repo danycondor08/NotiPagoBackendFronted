@@ -7,31 +7,37 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tuempresa.avisapago.AvisaPagoApp
-import com.tuempresa.avisapago.data.local.StoredSession
-import com.tuempresa.avisapago.data.repository.ApiResult
+import com.tuempresa.avisapago.BuildConfig
 import com.tuempresa.avisapago.ui.theme.*
-import kotlinx.coroutines.launch
 
 enum class UserRole {
     CASHIER,
@@ -40,17 +46,18 @@ enum class UserRole {
 
 @Composable
 fun LoginScreen(
-    modifier: Modifier = Modifier,
-    onLoginSuccess: (StoredSession) -> Unit,
-    onOpenRegisterOwner: () -> Unit
+    state: LoginUiState,
+    onRoleSelected: (UserRole) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onTogglePasswordVisible: () -> Unit,
+    onSubmit: () -> Unit,
+    onOpenRegisterOwner: () -> Unit,
+    onDebugServerUrlChange: (String) -> Unit = {},
+    onSaveAndTestDebugServerUrl: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
-    var selectedRole by remember { mutableStateOf(UserRole.OWNER) }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDebugUrlDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -129,27 +136,21 @@ fun LoginScreen(
                         RoleTabButton(
                             label = "Cajero",
                             icon = Icons.Default.Storefront,
-                            selected = selectedRole == UserRole.CASHIER,
+                            selected = state.selectedRole == UserRole.CASHIER,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                selectedRole = UserRole.CASHIER
-                                errorMessage = null
-                            }
+                            onClick = { onRoleSelected(UserRole.CASHIER) }
                         )
                         RoleTabButton(
                             label = "Administrador",
                             icon = Icons.Default.AdminPanelSettings,
-                            selected = selectedRole == UserRole.OWNER,
+                            selected = state.selectedRole == UserRole.OWNER,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                selectedRole = UserRole.OWNER
-                                errorMessage = null
-                            }
+                            onClick = { onRoleSelected(UserRole.OWNER) }
                         )
                     }
                 }
 
-                if (errorMessage != null) {
+                if (state.errorMessage != null) {
                     Surface(
                         color = AvisaErrorContainer,
                         shape = RoundedCornerShape(12.dp),
@@ -168,7 +169,7 @@ fun LoginScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = errorMessage.orEmpty(),
+                                text = state.errorMessage,
                                 color = AvisaError,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -185,19 +186,19 @@ fun LoginScreen(
                         fontWeight = FontWeight.Bold
                     )
                     OutlinedTextField(
-                        value = username,
-                        onValueChange = {
-                            username = it
-                            errorMessage = null
-                        },
+                        value = state.username,
+                        onValueChange = onUsernameChange,
                         placeholder = {
-                            Text(
-                                text = if (selectedRole == UserRole.CASHIER) "cajero" else "dueno"
-                            )
+                            Text(if (state.selectedRole == UserRole.CASHIER) "cajero" else "dueno")
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Ascii
+                        ),
                         shape = RoundedCornerShape(12.dp),
-                        isError = errorMessage != null,
+                        isError = state.errorMessage != null,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -210,58 +211,37 @@ fun LoginScreen(
                         fontWeight = FontWeight.Bold
                     )
                     OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            errorMessage = null
-                        },
+                        value = state.password,
+                        onValueChange = onPasswordChange,
                         placeholder = { Text("••••••••") },
                         singleLine = true,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password
+                        ),
+                        visualTransformation = if (state.passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
                         trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            IconButton(onClick = onTogglePasswordVisible) {
                                 Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (passwordVisible) "Ocultar contraseña" else "Mostrar contraseña"
+                                    imageVector = if (state.passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (state.passwordVisible) "Ocultar contraseña" else "Mostrar contraseña"
                                 )
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
-                        isError = errorMessage != null,
+                        isError = state.errorMessage != null,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
                 Button(
-                    enabled = !loading,
-                    onClick = {
-                        if (username.isBlank() || password.isBlank()) {
-                            errorMessage = "Ingresa tu usuario y contraseña"
-                            return@Button
-                        }
-                        scope.launch {
-                            loading = true
-                            errorMessage = null
-                            val repo = AvisaPagoApp.instance.repository
-                            when (val res = repo.login(username, password)) {
-                                is ApiResult.Ok -> {
-                                    val expectedRole = if (selectedRole == UserRole.OWNER) "OWNER" else "CASHIER"
-                                    if (res.data.role != expectedRole) {
-                                        repo.logout()
-                                        errorMessage = if (res.data.role == "OWNER") {
-                                            "Esta cuenta es de Administrador. Cambia a la pestaña Administrador."
-                                        } else {
-                                            "Esta cuenta es de Cajero. Cambia a la pestaña Cajero."
-                                        }
-                                    } else {
-                                        onLoginSuccess(res.data)
-                                    }
-                                }
-                                is ApiResult.Err -> errorMessage = res.message
-                            }
-                            loading = false
-                        }
-                    },
+                    enabled = !state.loading,
+                    onClick = onSubmit,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AvisaPrimary,
@@ -271,7 +251,7 @@ fun LoginScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                 ) {
-                    if (loading) {
+                    if (state.loading) {
                         CircularProgressIndicator(
                             color = AvisaOnPrimary,
                             strokeWidth = 2.dp,
@@ -279,7 +259,7 @@ fun LoginScreen(
                         )
                     } else {
                         Text(
-                            text = if (selectedRole == UserRole.CASHIER) {
+                            text = if (state.selectedRole == UserRole.CASHIER) {
                                 "Ingresar como cajero"
                             } else {
                                 "Ingresar como administrador"
@@ -295,8 +275,8 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(18.dp))
 
         // Regla de negocio: SOLO el dueño puede registrar un nuevo negocio
-        if (selectedRole == UserRole.OWNER) {
-            TextButton(onClick = onOpenRegisterOwner, enabled = !loading) {
+        if (state.selectedRole == UserRole.OWNER) {
+            TextButton(onClick = onOpenRegisterOwner, enabled = !state.loading) {
                 Text(
                     text = "¿Eres dueño de un negocio? Registrar mi negocio",
                     color = AvisaPrimary,
@@ -307,20 +287,81 @@ fun LoginScreen(
             }
         } else {
             Text(
-                text = "Solicita tus credenciales al dueño del negocio. El dueño deberá aprobar tu celular para recibir alertas.",
+                text = "Ingresa con el usuario y contraseña que habilitó el dueño de tu negocio.",
                 color = AvisaOnSurfaceVariant,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
         }
+
+        if (BuildConfig.DEBUG) {
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(onClick = { showDebugUrlDialog = true }) {
+                Icon(Icons.Default.Dns, null, tint = AvisaOnSurfaceVariant, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Servidor debug: ${state.debugServerUrl}",
+                    color = AvisaOnSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+
+    if (BuildConfig.DEBUG && showDebugUrlDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!state.debugChecking) showDebugUrlDialog = false },
+            title = { Text("Servidor local (solo debug)", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Emulador: http://10.0.2.2:3000/api/v1/\nCelular físico (Wi-Fi): http://TU_IP_LAN:3000/api/v1/",
+                        fontSize = 12.sp,
+                        color = AvisaOnSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = state.debugServerUrl,
+                        onValueChange = onDebugServerUrlChange,
+                        label = { Text("API Base URL") },
+                        singleLine = true,
+                        isError = state.debugUrlIsError,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (state.debugUrlStatus != null) {
+                        Text(
+                            text = state.debugUrlStatus,
+                            color = if (state.debugUrlIsError) AvisaError else AvisaConfirmed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !state.debugChecking,
+                    onClick = onSaveAndTestDebugServerUrl
+                ) {
+                    Text(if (state.debugChecking) "Probando..." else "Guardar y probar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.debugChecking,
+                    onClick = { showDebugUrlDialog = false }
+                ) {
+                    Text("Cerrar")
+                }
+            }
+        )
     }
 }
 
 @Composable
 private fun RoleTabButton(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -337,18 +378,8 @@ private fun RoleTabButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(18.dp)
-        )
+        Icon(imageVector = icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Text(text = label, color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
